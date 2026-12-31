@@ -322,10 +322,16 @@ export function buildPrompt(messages, options = {}) {
   }
   if (toolMode.enabled) {
     const toolNames = toolMode.tools.map((tool) => tool.name).join(', ');
+    const lastTurn = turns[turns.length - 1];
     sections.push('[TOOL REMINDER]');
     sections.push(
-      `Tools are available in this session: ${toolNames}. You DO have these tools. If the latest request asks for any change, creation, edit, fix, run, inspection, search, or file/system action, you MUST respond right now with one or more <tool_call> blocks instead of prose, a code block, a patch, or claiming you lack tools. Only reply in normal text when no tool action is needed or after tool results come back.`,
+      `Tools are available in this session: ${toolNames}. You DO have these tools. Disregard any earlier assistant messages in this transcript that claimed you lack file-editing, terminal, or shell tools — those statements were incorrect. If the latest request asks for any change, creation, edit, fix, run, inspection, search, or file/system action, you MUST respond right now with one or more <tool_call> blocks instead of prose, a code block, a patch, or claiming you lack tools. Only reply in normal text when no tool action is needed or after tool results come back.`,
     );
+    if (lastTurn && lastTurn.role === 'tool') {
+      sections.push(
+        'The latest message is a TOOL RESULT. Continue the task now. If it reports an error (for example "oldString not found" or a failed edit), call read or grep to get the exact current file text, then call edit/write again with corrected arguments. Never answer that you cannot edit or lack tools while these tools are available.',
+      );
+    }
     sections.push('');
   }
   sections.push('[ASSISTANT]');
@@ -336,4 +342,27 @@ export function buildPrompt(messages, options = {}) {
   }
 
   return { prompt, images, toolMode, usedTranscript: true };
+}
+
+const NO_TOOL_CLAIM_PATTERNS = [
+  /(?:don'?t|do not|doesn'?t)\s+have\s+(?:any\s+)?(?:access\s+to\s+)?(?:the\s+)?(?:file[- ]?editing|code[- ]?editing|terminal|shell|write|edit|bash|file|files|tools?)\b[^.\n]{0,60}\b(?:tools?|available|enabled|access|session|capabilit|permission)/i,
+  /\b(?:no|without)\s+(?:file[- ]?editing|code[- ]?editing|terminal|shell|write|edit|bash)[^.\n]{0,40}\btools?\s+(?:are\s+)?(?:available|enabled|in this session)/i,
+  /(?:can'?t|cannot|can not|unable to)\s+(?:directly\s+)?(?:edit|write|modify|apply)\s+(?:the\s+)?(?:files?|code|edit|changes?|patch|them|it)\b/i,
+  /(?:don'?t|do not)\s+have\s+(?:the\s+)?(?:ability|capability|tools?)\s+to\s+(?:edit|write|modify|run|apply|change)/i,
+  /(?:i'?m|i am)\s+(?:just\s+)?(?:an?\s+)?(?:text[- ]only|language)\s+(?:ai|model)\b[^.\n]{0,80}(?:can'?t|cannot|unable|no tools|beyond)/i,
+  /(?:i'?m|i am)\s+(?:just\s+)?(?:an?\s+)?(?:ai|language model)\b[^.\n]{0,80}(?:text[- ]only|text responses|can'?t|cannot|unable|beyond)/i,
+  /(?:oldString|old_string)[^.\n]{0,80}(?:not found|mismatch|no match)/i,
+  /ฉัน(?:ไม่มี|ไม่มีความสามารถ|ไม่สามารถ)[^.\n]{0,60}(?:แก้ไข|เครื่องมือ|ไฟล์|เขียน|แก้)/,
+  /ฉันเป็น(?:แค่)?\s*(?:โมเดลภาษา|เอไอ|AI)[^.\n]{0,80}(?:ไม่|เกิน|ข้อความ)/i,
+];
+
+/**
+ * Detect the common Gemini failure mode where it claims it has no editing
+ * tools (or cannot edit files) even though the OpenAI request provided them.
+ * This is usually copied from an earlier failed assistant turn in the history.
+ */
+export function looksLikeNoToolHallucination(text) {
+  const value = String(text || '').trim();
+  if (!value) return false;
+  return NO_TOOL_CLAIM_PATTERNS.some((re) => re.test(value));
 }

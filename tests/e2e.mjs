@@ -90,6 +90,7 @@ const captured = { generate: [], batch: [], upload: [] };
 let failHtmlOnce = true;
 let failCannedOnce = true;
 let failMalformedToolOnce = true;
+let failNoToolOnce = true;
 let bridge;
 let context;
 
@@ -191,6 +192,17 @@ async function main() {
         });
         return;
       }
+      if (prompt.includes('no tool claim test') && !prompt.includes('Tool availability correction') && failNoToolOnce) {
+        // Model hallucinates that it has no tools. Must be held back, retried
+        // with a tool-availability correction, and never shown to the client.
+        failNoToolOnce = false;
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/plain; charset=utf-8',
+          body: frame([envelope({ text: "I don't have file-editing or shell tools available in this session.", indicator: 2 })]),
+        });
+        return;
+      }
       captured.generate.push({ prompt, inner, headers });
       let text = prompt.includes('auth retry test')
         ? 'Recovered after token refresh.'
@@ -198,7 +210,9 @@ async function main() {
           ? 'Recovered from canned failure.'
           : prompt.includes('malformed tool retry test')
             ? '<tool_call>{"name":"write","arguments":{"path":"a.txt","content":"ok"}}</tool_call>'
-            : 'Hello from mock Gemini.';
+            : prompt.includes('no tool claim test')
+              ? '<tool_call>{"name":"write","arguments":{"path":"b.txt","content":"ok"}}</tool_call>'
+              : 'Hello from mock Gemini.';
       let thoughts = '';
       if (prompt.includes('Think it through')) {
         thoughts = 'Let x be the ball price. Bat is x + 1.00. 2x + 1.00 = 1.10, so x = 0.05.';
@@ -461,12 +475,39 @@ async function main() {
     console.log('✓ malformed tool JSON retried with correction before commit');
   }
 
+  // 7d. A hallucinated "I don't have tools" reply is retried with a
+  // tool-availability correction instead of ending the agent turn.
+  {
+    const res = await fetch(`${base}/v1/chat/completions`, {
+      method: 'POST', headers: authHeaders,
+      body: JSON.stringify({
+        model: 'gemini-helium', stream: true,
+        messages: [{ role: 'user', content: 'no tool claim test' }],
+        tools: [{
+          type: 'function',
+          function: { name: 'write', description: 'Write a file', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] } },
+        }],
+      }),
+    });
+    const events = parseSSE(await res.text());
+    const toolChunk = events.find((e) => e !== '[DONE]' && e.choices?.[0]?.delta?.tool_calls);
+    assert(toolChunk, 'no-tool hallucination retry did not produce a tool call');
+    const call = toolChunk.choices[0].delta.tool_calls[0];
+    assert.equal(call.function.name, 'write');
+    assert.deepEqual(JSON.parse(call.function.arguments), { path: 'b.txt', content: 'ok' });
+    const textEvents = events.filter((e) => e !== '[DONE]' && e.choices?.[0]?.delta?.content).map((e) => e.choices[0].delta.content).join('');
+    assert(!textEvents.includes("don't have file-editing"), 'hallucinated no-tool text leaked to client');
+    const attemptPrompts = captured.generate.slice(-2).map((g) => g.prompt);
+    assert(attemptPrompts.some((p) => p.includes('Tool availability correction')), 'tool availability correction was not added on retry');
+    console.log('✓ hallucinated no-tool claim retried with tool-availability correction');
+  }
+
   // 8. Popup state, copy, disable toggle.
   await page.setViewportSize({ width: 376, height: 640 });
   await page.waitForTimeout(1000);
   status = await page.evaluate(() => new Promise((resolve) => chrome.runtime.sendMessage({ type: 'GET_STATUS' }, resolve)));
-  assert(status.status.stats.requests === 9 && status.status.stats.errors === 0, 'request counters are wrong');
-  assert((await page.locator('#requestCount').innerText()) === '9', 'popup request counter did not update');
+  assert(status.status.stats.requests === 10 && status.status.stats.errors === 0, 'request counters are wrong');
+  assert((await page.locator('#requestCount').innerText()) === '10', 'popup request counter did not update');
   assert((await page.locator('#activeModel').innerText()) === 'gemini-helium', 'popup active model is wrong');
   await page.click('#copyBtn');
   await page.waitForTimeout(200);

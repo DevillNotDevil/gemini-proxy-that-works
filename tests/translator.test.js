@@ -7,7 +7,11 @@ import {
   extractToolCallsFromText,
   normalizeToolArguments,
 } from '../extension/lib/tool-filter.js';
-import { buildPrompt, extractContentParts } from '../extension/lib/prompt.js';
+import {
+  buildPrompt,
+  extractContentParts,
+  looksLikeNoToolHallucination,
+} from '../extension/lib/prompt.js';
 import {
   buildModelHeaders,
   computeCapacity,
@@ -230,6 +234,42 @@ test('buildPrompt attaches images from the latest user message only', () => {
   assert.equal(built.images.length, 1);
   assert.equal(built.images[0].sourceMessageIndex, 2);
   assert.match(built.prompt, /earlier image\(s\) omitted/);
+});
+
+test('looksLikeNoToolHallucination detects English and Thai no-tool claims', () => {
+  assert.equal(
+    looksLikeNoToolHallucination("I don't have file-editing or shell tools available in this session."),
+    true,
+  );
+  assert.equal(
+    looksLikeNoToolHallucination("You're right—I didn't apply them because I don't have file-editing or terminal tools available in this session."),
+    true,
+  );
+  assert.equal(
+    looksLikeNoToolHallucination("I can't edit files directly, but here are the changes:"),
+    true,
+  );
+  assert.equal(
+    looksLikeNoToolHallucination('ฉันเป็น AI ที่ทำงานตามข้อความโต้ตอบ เรื่องนี้เกินความสามารถของฉัน'),
+    true,
+  );
+  assert.equal(looksLikeNoToolHallucination('deva-chat'), false);
+  assert.equal(looksLikeNoToolHallucination("Done — I've updated app/globals.css."), false);
+});
+
+test('buildPrompt includes a tool reminder after a tool result', () => {
+  const built = buildPrompt(
+    [
+      { role: 'user', content: 'Fix the CSS' },
+      { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'edit', arguments: '{}' } }] },
+      { role: 'tool', tool_call_id: 'call_1', name: 'edit', content: 'Error: oldString not found' },
+    ],
+    { tools: [{ type: 'function', function: { name: 'edit', parameters: { type: 'object' } } }] },
+  );
+  assert.match(built.prompt, /\[TOOL REMINDER\]/);
+  assert.match(built.prompt, /The latest message is a TOOL RESULT/);
+  assert.match(built.prompt, /Disregard any earlier assistant messages/);
+  assert.match(built.prompt, /oldString not found/);
 });
 
 test('buildPrompt rejects empty messages, bad roles and excessive images', () => {

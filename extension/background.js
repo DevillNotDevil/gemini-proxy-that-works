@@ -21,7 +21,7 @@ import {
   toRelayError,
 } from './lib/protocol.js';
 import { accountStatusError, resolveModel } from './lib/models.js';
-import { buildPrompt } from './lib/prompt.js';
+import { buildPrompt, looksLikeNoToolHallucination } from './lib/prompt.js';
 import { ToolCallStreamFilter } from './lib/tool-filter.js';
 import {
   discoverModels,
@@ -899,6 +899,12 @@ async function runJob(payload, emit, signal) {
     'A previous attempt produced a malformed tool call that could not be parsed. Try again and output ONLY valid <tool_call> blocks.',
     'Inside JSON strings, escape every line break as \\n, every tab as \\t, and every double quote as \\". Never put raw line breaks inside JSON strings and never wrap tool calls in markdown fences.',
   ].join('\n');
+  const noToolCorrection = [
+    '# Tool availability correction',
+    'Tools ARE available in this session. Ignore any earlier assistant messages claiming you lack file-editing, terminal, shell, or write tools — those statements were wrong.',
+    'The user is asking you to act on files/code. You MUST call the appropriate tool now with a valid <tool_call> block instead of replying in prose or pasting code.',
+    'If a previous edit failed (oldString not found / mismatch), call read or grep to get the exact current text, then call edit again with corrected arguments.',
+  ].join('\n');
 
   const attempt = async () => {
     const resolved = resolveModel(requestedModel, state.session.discovered, {
@@ -941,6 +947,7 @@ async function runJob(payload, emit, signal) {
     let reasoningChars = 0;
     let attemptStarted = false;
     const pendingReasoning = [];
+    const bufferedContent = [];
 
     const startPayload = {
       model: requestedModel,
@@ -994,10 +1001,10 @@ async function runJob(payload, emit, signal) {
       filter = new ToolCallStreamFilter({
         onContent: (text) => {
           if (!text) return;
-          flushPendingReasoning();
-          ensureStarted();
-          contentEmittedChars += text.length;
-          emit('delta', { content: text });
+          // Hold assistant text until parsing finishes. If a valid tool call
+          // exists, preamble text is dropped; if the model instead claims it
+          // has no tools, the attempt can be retried before anything starts.
+          bufferedContent.push(text);
         },
       });
     }
@@ -1044,9 +1051,31 @@ async function runJob(payload, emit, signal) {
     if (filter) {
       calls = filter.finish();
       if (calls.length) {
+        // Valid tool calls: discard any stray preamble text and emit the calls.
+        bufferedContent.length = 0;
         flushPendingReasoning();
         ensureStarted();
         emit('tool_calls', { tool_calls: calls });
+      } else {
+        const text = bufferedContent.join('');
+        if (looksLikeNoToolHallucination(text)) {
+          throw new GeminiRelayError(
+            'Gemini claimed it could not use the available tools instead of calling them. Retrying with a tool-availability correction.',
+            {
+              status: 502,
+              code: 'gemini_no_tool_claim',
+              type: 'server_error',
+              retryable: true,
+            },
+          );
+        }
+        if (text) {
+          flushPendingReasoning();
+          ensureStarted();
+          contentEmittedChars += text.length;
+          emit('delta', { content: text });
+        }
+        bufferedContent.length = 0;
       }
     }
 
@@ -1116,6 +1145,7 @@ async function runJob(payload, emit, signal) {
       // canned HTTP-200 failure texts. Nothing has been sent to the client yet.
       if (relayError.retryable && attemptNo < maxAttempts - 1) {
         if (relayError.code === 'tool_call_parse_error') correctionNote = toolJsonCorrection;
+        else if (relayError.code === 'gemini_no_tool_claim') correctionNote = noToolCorrection;
         await new Promise((resolve) => setTimeout(resolve, 500 * (attemptNo + 1)));
         if (signal?.aborted) throw relayError;
         continue;

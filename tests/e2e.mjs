@@ -54,6 +54,11 @@ assert.deepEqual = (actual, expected, message) => {
     throw new Error(`${message || 'assert.deepEqual'}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
   }
 };
+assert.match = (actual, regexp, message) => {
+  if (!regexp.test(String(actual))) {
+    throw new Error(`${message || 'assert.match'}: ${JSON.stringify(actual)} does not match ${regexp}`);
+  }
+};
 
 function frame(envelopes) {
   const payload = JSON.stringify(envelopes);
@@ -295,9 +300,12 @@ async function main() {
     const last = captured.generate.at(-1);
     const selector = JSON.parse(last.headers['x-goog-ext-525001261-jspb']);
     assert.equal(selector[4], '56fdd199312815e2', 'Helium fallback model id');
+    assert.equal(selector[11], 2, 'current web selector capacity slot');
     assert.equal(selector[14], 1, 'Helium mode should be 1');
     assert.equal(selector[15], 4, 'gemini-helium defaults to Medium thinking (code 4)');
-    assert.equal(last.inner[49], 40, 'Gemini 4 models require slot 49');
+    assert.equal(last.inner[49], 0, 'current web schema uses slot 49 = 0');
+    assert.match(last.inner[4], /^[0-9a-f]{32}$/, 'random request id in inner[4]');
+    assert.deepEqual(last.inner[30], [4, 52, 27, 28, 48, 54, 16, 19, 12, 41]);
     assert.equal(last.inner[79], 1);
     assert.equal(last.inner[80], 4);
     console.log('✓ gemini-helium fallback (mode 1, Medium thinking, slot 49)');

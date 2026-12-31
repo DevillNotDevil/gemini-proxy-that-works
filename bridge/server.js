@@ -1141,7 +1141,7 @@ export function createBridgeServer(options = {}) {
           log(
             `[chat] ${job.id} → ${job.resolved.model}${
               internal
-                ? ` (${internal.id}, mode=${internal.mode}, think=${internal.think ?? internal.thinking ?? '?'}, slot49=${internal.slot49 ? 'yes' : 'no'}${internal.carbon ? ', carbon' : ''})`
+                ? ` (${internal.id}, mode=${internal.mode}, think=${internal.think ?? internal.thinking ?? '?'}${internal.carbon ? ', carbon' : ''})`
                 : ''
             } via ${job.client?.id || 'unknown'}${
               message.resolved_source ? ` [${message.resolved_source}]` : ''

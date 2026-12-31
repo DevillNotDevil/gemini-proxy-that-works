@@ -249,10 +249,12 @@ test('buildGenerateRequest builds the current 99-slot JSPB payload and headers',
   assert.equal(request.headers['X-Same-Domain'], '1');
   const selector = JSON.parse(request.headers['x-goog-ext-525001261-jspb']);
   assert.equal(selector[4], 'abc123');
-  assert.equal(selector[11], 1);
+  assert.equal(selector[6], 'en-US');
+  assert.equal(selector[11], 2);
   assert.equal(selector[14], 3);
-  assert.equal(selector[15], 2); // extended thinking flag
+  assert.equal(selector[15], 2); // thinking code
   assert.equal(selector[16], 'CLIENT-SESSION-1');
+  assert.equal(selector[17][0], 'build-label');
   assert.deepEqual(JSON.parse(request.headers['x-goog-ext-525005358-jspb']), ['UUID-1', 1]);
 
   const body = new URLSearchParams(request.body);
@@ -264,14 +266,21 @@ test('buildGenerateRequest builds the current 99-slot JSPB payload and headers',
   assert.equal(inner[0][0], 'Hello');
   assert.deepEqual(inner[0][3], [[['/contrib_service/ttl_1d/file'], 'image_1.png']]);
   assert.deepEqual(inner[1], ['en-US']);
+  assert.equal(inner[2], null);
+  assert.match(inner[4], /^[0-9a-f]{32}$/);
   assert.deepEqual(inner[6], [0]);
   assert.equal(inner[7], 1);
+  assert.equal(inner[22][7][0], 1);
+  assert.deepEqual(inner[30], [4, 52, 27, 28, 48, 54, 16, 19, 12, 41]);
   assert.equal(inner[45], 1);
-  assert.equal(inner[49], null);
+  assert.equal(inner[49], 0);
   assert.equal(inner[59], 'UUID-1');
   assert.equal(inner[68], 1);
   assert.equal(inner[79], 3);
   assert.equal(inner[80], 2);
+  assert.equal(inner[91], 1);
+  assert.equal(inner[96], 0);
+  assert.equal(inner[98], 1);
 });
 
 test('buildGenerateRequest scopes endpoints to the /u/<n> account prefix when present', () => {
@@ -306,7 +315,7 @@ test('accountPrefixFromUrl extracts /u/<n> account prefixes', () => {
   assert.equal(accountPrefixFromUrl('https://gemini.google.com/app'), '');
 });
 
-test('buildGenerateRequest sets slot 49 for Gemini 4 models and Carbon slots for Carbon', () => {
+test('buildGenerateRequest uses the current web schema and Carbon extra slots', () => {
   const tokens = { accessToken: 'at', buildLabel: 'bl', sessionId: 'sid', language: 'en' };
   const base = {
     modelId: '56fdd199312815e2',
@@ -327,12 +336,13 @@ test('buildGenerateRequest sets slot 49 for Gemini 4 models and Carbon slots for
   });
   const inner = JSON.parse(new URLSearchParams(helium.body).get('f.req'))[1];
   const parsed = JSON.parse(inner);
-  assert.equal(parsed[49], 40);
+  assert.equal(parsed[49], 0);
+  assert.match(parsed[4], /^[0-9a-f]{32}$/);
   assert.equal(parsed[79], 1);
   assert.equal(parsed[80], 4);
   const selector = JSON.parse(helium.headers['x-goog-ext-525001261-jspb']);
   assert.equal(selector[4], '56fdd199312815e2');
-  assert.equal(selector[11], 1);
+  assert.equal(selector[11], 2);
   assert.equal(selector[14], 1);
   assert.equal(selector[15], 4);
   assert.equal(selector[16], 'U1');
@@ -353,11 +363,12 @@ test('buildGenerateRequest sets slot 49 for Gemini 4 models and Carbon slots for
     uuid: 'U2',
   });
   const carbonInner = JSON.parse(JSON.parse(new URLSearchParams(carbon.body).get('f.req'))[1]);
-  assert.deepEqual(carbonInner[6], [1]);
-  assert.deepEqual(carbonInner[30], []);
-  assert.equal(carbonInner[49], 40);
-  assert.equal(carbonInner[68], 2);
+  assert.deepEqual(carbonInner[6], [0]);
+  assert.deepEqual(carbonInner[30], [4, 52, 27, 28, 48, 54, 16, 19, 12, 41]);
+  assert.equal(carbonInner[49], 0);
+  assert.equal(carbonInner[68], 1);
   assert.equal(carbonInner[83], 1);
+  assert.equal(carbonInner[96], 1);
   assert.equal(carbonInner[98], 1);
   assert.equal(carbonInner[79], 8);
   assert.equal(carbonInner[80], 2);

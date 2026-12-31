@@ -3,7 +3,6 @@
 // service worker, so they use Chrome's authenticated session and network stack.
 
 import {
-  DEFAULT_METADATA,
   GEMINI,
   GEMINI_ERROR_CODES,
 } from './constants.js';
@@ -315,9 +314,11 @@ export async function uploadImageBlob({ blob, mime, filename, tokens, signal }) 
   const form = new FormData();
   form.append('file', new Blob([blob], { type: mime || blob.type }), filename);
 
+  const accountMatch = /^\/u\/(\d+)$/.exec(tokens?.accountPrefix || '');
+  const uploadEndpoint = accountMatch ? `${GEMINI.UPLOAD}?authuser=${accountMatch[1]}` : GEMINI.UPLOAD;
   let response;
   try {
-    response = await fetch(GEMINI.UPLOAD, {
+    response = await fetch(uploadEndpoint, {
       method: 'POST',
       headers: {
         ...geminiOriginHeaders(),
@@ -380,40 +381,42 @@ export function buildGenerateRequest({
   const hp = resolvedModel.headerParams;
 
   // Current Gemini web client layout (Gemini 4 Helium/Neon/Carbon era).
+  // Current Gemini web client payload (captured 2026 web app). `inner[4]` is
+  // a 32-hex client request id; `inner[49] = 0` selects the chosen model on
+  // consumer and education accounts (a value of 40 makes education accounts
+  // answer error 1061). `inner[30]` and `inner[22]` carry the extended client
+  // capabilities; `inner[91]/[96]/[98]` are part of the same web schema.
   const inner = new Array(99).fill(null);
   inner[0] = [prompt, 0, null, fileData && fileData.length ? fileData : null, null, null, 0];
   inner[1] = [language];
-  inner[2] = [...DEFAULT_METADATA];
+  inner[2] = null;
+  inner[3] = null;
+  inner[4] = randomId('', 16);
   inner[6] = [0];
   inner[7] = 1;
   inner[10] = 1;
   inner[11] = 0;
   inner[17] = [[0]];
   inner[18] = 0;
+  inner[22] = [null, null, null, null, null, null, null, [1, null, null, null, 1]];
   inner[27] = 1;
-  inner[30] = [4];
-  inner[41] = [1];
+  inner[30] = [4, 52, 27, 28, 48, 54, 16, 19, 12, 41];
   if (temporary) inner[45] = 1;
+  inner[49] = 0;
   inner[53] = 0;
   inner[59] = uuid;
   inner[61] = [];
   inner[68] = 1;
   inner[79] = hp.mode ?? hp.modelNumber ?? 1;
   inner[80] = Number.isInteger(hp.think) ? hp.think : hp.extendedThinking ? 2 : 1;
+  inner[91] = 1;
+  inner[96] = 0;
+  inner[98] = 1;
 
-  // Gemini 4-class models on a signed-in account need slot 49 populated.
-  if (hp.slot49) inner[49] = 40;
-
-  // Carbon requires its extra request slots (otherwise Google rejects it).
   if (hp.carbon) {
-    inner[6] = [1];
-    inner[30] = [];
-    inner[49] = 40;
-    inner[68] = 2;
+    // Carbon historically needed extra planning/attachment slots.
     inner[83] = 1;
-    inner[91] = 1;
     inner[96] = 1;
-    inner[98] = 1;
   }
 
   const params = new URLSearchParams({
@@ -428,7 +431,10 @@ export function buildGenerateRequest({
     'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8',
     ...geminiOriginHeaders(),
     'X-Same-Domain': '1',
-    ...buildModelHeaders(hp, clientSessionId || uuid, uuid),
+    ...buildModelHeaders(hp, clientSessionId || uuid, uuid, {
+      language,
+      buildLabel: tokens.buildLabel || '',
+    }),
   };
 
   const body = new URLSearchParams({

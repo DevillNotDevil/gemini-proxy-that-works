@@ -496,6 +496,99 @@ function timeout(ms, value) {
   });
 }
 
+/**
+ * Runs inside the Gemini tab's MAIN world through chrome.scripting. The
+ * function must be fully self-contained because Chrome serializes it.
+ */
+function readGeminiPageTokensInMainWorld() {
+  const map = { SNlM0e: 'accessToken', cfb2h: 'buildLabel', FdrFJe: 'sessionId', qKIAYe: 'pushId', TuX5cc: 'language' };
+  const out = {};
+  const decode = (raw) => {
+    try {
+      return JSON.parse(`"${raw}"`);
+    } catch {
+      return raw;
+    }
+  };
+  const matchProp = (text, key) => {
+    const re = new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`);
+    const m = re.exec(text);
+    return m ? decode(m[1]) : null;
+  };
+  try {
+    const w = window.WIZ_global_data || {};
+    for (const key of Object.keys(map)) {
+      if (typeof w[key] === 'string' && w[key]) out[map[key]] = w[key];
+    }
+    out.email = typeof w.oPEP7c === 'string' ? w.oPEP7c : '';
+  } catch {
+    // ignore
+  }
+  const keys = Object.keys(map);
+  if (keys.every((key) => out[map[key]])) return out;
+  try {
+    for (const script of document.querySelectorAll('script:not([src])')) {
+      const text = script.textContent || '';
+      if (!text || text.length > 4_000_000 || !keys.some((key) => text.includes(key))) continue;
+      for (const key of keys) {
+        if (!out[map[key]]) {
+          const value = matchProp(text, key);
+          if (value) out[map[key]] = value;
+        }
+      }
+      if (keys.every((key) => out[map[key]])) break;
+    }
+  } catch {
+    // ignore
+  }
+  return out;
+}
+
+async function readTokensFromTab(tab) {
+  const accountPrefix = accountPrefixFromUrl(tab.url);
+  try {
+    const response = await Promise.race([
+      chrome.tabs.sendMessage(tab.id, { type: 'GET_TOKENS' }, { frameId: 0 }),
+      timeout(1600, null),
+    ]);
+    if (response) {
+      if (response.tokens && hasUsefulTokens(response.tokens)) {
+        return { tokens: { ...response.tokens, accountPrefix }, source: 'page' };
+      }
+      if (typeof response.html === 'string') {
+        const tokens = extractTokens(response.html);
+        if (hasUsefulTokens(tokens)) {
+          return {
+            tokens: { ...tokens, accountPrefix: accountPrefixFromUrl(response.url || tab.url) },
+            source: 'tab-html',
+          };
+        }
+      }
+    }
+  } catch {
+    // Content script may not be injected (tab existed before install/reload).
+  }
+
+  // Fallback: read WIZ_global_data / inline bootstrap scripts directly in the
+  // tab's MAIN world. This works even when the content script is not present.
+  try {
+    if (chrome.scripting?.executeScript) {
+      const results = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        world: 'MAIN',
+        func: readGeminiPageTokensInMainWorld,
+      });
+      const tokens = results && results[0] && results[0].result;
+      if (tokens && hasUsefulTokens(tokens)) {
+        return { tokens: { ...tokens, accountPrefix }, source: 'page-script' };
+      }
+    }
+  } catch {
+    // Tab still loading or restricted.
+  }
+  return null;
+}
+
 async function fetchTokensFromTabs() {
   let tabs = [];
   try {
@@ -503,27 +596,22 @@ async function fetchTokensFromTabs() {
   } catch {
     return null;
   }
-  for (const tab of tabs.slice(0, 5)) {
-    if (typeof tab.id !== 'number') continue;
-    try {
-      const response = await Promise.race([
-        chrome.tabs.sendMessage(tab.id, { type: 'GET_TOKENS' }, { frameId: 0 }),
-        timeout(1800, null),
-      ]);
-      if (!response) continue;
-      const accountPrefix = accountPrefixFromUrl(tab.url);
-      if (response.tokens && hasUsefulTokens(response.tokens)) {
-        return { tokens: { ...response.tokens, accountPrefix }, source: 'page' };
-      }
-      if (typeof response.html === 'string') {
-        const tokens = extractTokens(response.html);
-        if (hasUsefulTokens(tokens)) {
-          return { tokens: { ...tokens, accountPrefix: accountPrefixFromUrl(response.url || tab.url) }, source: 'tab-html' };
-        }
-      }
-    } catch {
-      // Content script not injected yet (tab opened before install) or tab closed.
+  if (!tabs || tabs.length === 0) return null;
+  // Prefer the active / most recently used Gemini tab when several accounts
+  // are open (for example a personal tab and a school-account tab).
+  tabs = tabs
+    .filter((tab) => typeof tab.id === 'number')
+    .sort((a, b) => (b.active ? 1 : 0) - (a.active ? 1 : 0) || (b.lastAccessed || 0) - (a.lastAccessed || 0))
+    .slice(0, 6);
+
+  // Restored tabs can still be loading right after browser startup. Retry a
+  // few times before deciding no tab session is available.
+  for (let attempt = 0; attempt < 5 && tabs.length > 0; attempt += 1) {
+    for (const tab of tabs) {
+      const found = await readTokensFromTab(tab);
+      if (found) return found;
     }
+    if (attempt < 4) await timeout(700, null);
   }
   return null;
 }
@@ -577,16 +665,14 @@ async function doCheckSession({ force = false } = {}) {
       state.session.status = 'checking';
       state.session.detail = 'Reading Gemini session tokens…';
     }
-    // Read the default `/app` session first. On multi-account profiles, a
-    // Gemini tab open under `/u/1` can belong to a different Google account
-    // than the cookie jar's default; using its tokens against the root
-    // endpoint produces HTTP 400. If `/app` has no usable tokens (for example
-    // Gemini is only enabled on the secondary account), fall back to live tabs
-    // and keep their `/u/<n>` account prefix on every endpoint.
-    let found = await fetchTokensFromHtml();
+    // Prefer the account of the open Gemini tab (for example a school account
+    // at `/u/1`). Every endpoint, batch request and upload uses that tab's
+    // `/u/<n>` prefix. If no Gemini tab is open, fall back to the browser's
+    // default `/app` session.
+    let found = await fetchTokensFromTabs();
     if (!found || !found.tokens.accessToken) {
-      const tabResult = await fetchTokensFromTabs();
-      if (tabResult) found = tabResult;
+      const htmlResult = await fetchTokensFromHtml();
+      if (htmlResult) found = htmlResult;
     }
     if (!found && !force && state.session.tokens?.accessToken) {
       found = { tokens: state.session.tokens, source: state.session.tokenSource };
@@ -671,15 +757,40 @@ function onPageTokens(tokens, url) {
   if (!tokens || typeof tokens !== 'object') return;
   if (!/^https:\/\/(gemini\.google\.com|(www\.)?google\.com)\//.test(url || '')) return;
   const withPrefix = { ...tokens, accountPrefix: accountPrefixFromUrl(url) };
-  // Page-script tokens are a fallback / early signal only. Never overwrite a
-  // session token set already read from the default `/app` endpoint, because
-  // a tab under `/u/1` may belong to a different Google account.
-  if (!state.session.tokens?.accessToken) {
-    const hadAuth = state.session.authenticated;
-    if (!storeTokens(withPrefix, 'page')) return;
-    if (withPrefix.accessToken && (!hadAuth || state.session.status === 'expired')) {
-      checkSession({ force: true }).catch(() => {});
-    }
+  if (!hasUsefulTokens(withPrefix)) return;
+
+  const current = state.session.tokens;
+  const currentPrefix = current?.accountPrefix || '';
+  const incomingPrefix = withPrefix.accountPrefix || '';
+  const currentSource = state.session.tokenSource;
+  const switchingAccount =
+    Boolean(current?.accessToken) &&
+    (currentSource === 'html' || currentPrefix !== incomingPrefix);
+
+  const shouldAdopt =
+    !current?.accessToken ||
+    state.session.status === 'expired' ||
+    currentSource === 'html' ||
+    currentPrefix !== incomingPrefix ||
+    !state.session.authenticated;
+  if (!shouldAdopt) return;
+
+  storeTokens(withPrefix, 'page');
+  if (switchingAccount) {
+    // A tab for another Google account just loaded (for example `/u/1`
+    // school account after the `/app` fallback was read). Drop discovery
+    // state so models are resolved for the tab's account.
+    state.session.discovered = [];
+    state.session.discoveryAt = 0;
+    state.session.statusCode = null;
+    state.session.discoveryError = '';
+    state.session.authenticated = false;
+    state.session.status = 'checking';
+    state.session.detail = 'Switching to the Gemini tab account…';
+    state.session.clientSessionId = newUuid();
+  }
+  if (withPrefix.accessToken) {
+    checkSession({ force: false }).catch(() => {});
   }
 }
 
@@ -844,7 +955,6 @@ async function runJob(payload, emit, signal) {
         thinking: hp.thinking,
         capacity: hp.capacity,
         capacityField: hp.capacityField,
-        slot49: Boolean(hp.slot49),
         carbon: Boolean(hp.carbon),
       },
       discovered_count: state.session.discovered.length,

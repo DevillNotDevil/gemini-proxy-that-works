@@ -14,13 +14,13 @@
   },
   "license": "GPL-3.0-only",
   "author": "DevillNotDevil (https://github.com/DevillNotDevil)",
-  "homepage": "https://github.com/DevillNotDevil/gemini-relay#readme",
+  "homepage": "https://github.com/DevillNotDevil/gemini-proxy-that-works#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/DevillNotDevil/gemini-relay.git"
+    "url": "git+https://github.com/DevillNotDevil/gemini-proxy-that-works.git"
   },
   "bugs": {
-    "url": "https://github.com/DevillNotDevil/gemini-relay/issues"
+    "url": "https://github.com/DevillNotDevil/gemini-proxy-that-works/issues"
   },
   "keywords": [
     "gemini",

@@ -1,4 +1,4 @@
-# Gemini Relay
+# Gemini Web Proxy That Actually Works
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
@@ -27,7 +27,7 @@ No cookie copying, no external npm/pip packages, no manual token refresh.
 | Model mapping | Current Gemini web models `gemini-helium` (default, Medium thinking), `gemini-auto`, `gemini-neon`, `gemini-carbon`, each with `-low` / `-medium` / `-high` variants, plus compatibility aliases `gemini-3.6-flash`, `gemini-3.1-pro`, `gemini-pro-extended`, `gemini-2.5-pro`, `gemini-2.5-flash`. A live registry is discovered from the account (`otAQ7b` RPC, including thinking-level options); verified fallback ids cover accounts where Gemini reports only `Auto`. |
 | Vision | OpenAI `image_url` parts (base64 `data:image/...;base64,...` URIs) are uploaded to Google's content-push endpoint and attached to the latest user turn. |
 | Ephemeral chats | On by default. Requests use Gemini's temporary-chat flag so API calls do not clutter the Gemini sidebar history. |
-| Session handling | `__Secure-1PSID` / `__Secure-1PSIDTS` cookies are detected/refreshed automatically. Dynamic `SNlM0e`, `cfb2h`, `FdrFJe`, `qKIAYe`, `TuX5cc` tokens come from the default `/app` session first (multi-account safe), with the MAIN-world page script as fallback; `/u/<n>` account prefixes are kept on every endpoint. HTTP 400/401/403 and HTML login responses trigger one automatic token refresh + retry. |
+| Session handling | `__Secure-1PSID` / `__Secure-1PSIDTS` cookies are detected/refreshed automatically. The relay uses the account of the open/recent Gemini tab (including school accounts at `/u/1`) and keeps its `/u/<n>` prefix on endpoints, batch RPCs and uploads; if no Gemini tab is open it falls back to the default `/app` session. Tokens come from the page context / `WIZ_global_data` or the tab's `/app` HTML. HTTP 400/401/403 and HTML login responses trigger one automatic token refresh + retry. |
 | Multi-profile pool | Every Chrome profile that loads the extension joins the bridge. Requests are distributed round-robin, with failover when an extension errors before streaming starts or disconnects mid-flight. |
 | Popup UI | Dark-mode status dashboard: bridge connection, port, Gemini session health, live request/active-model metrics, enable/disable toggle, ephemeral toggle, bridge URL editor, and one-click **Copy URL & key**. |
 
@@ -118,8 +118,8 @@ The extension never sends your Google cookies or session tokens to the bridge. G
 ## Installation
 
 ```bash
-git clone https://github.com/DevillNotDevil/gemini-relay.git
-cd gemini-relay
+git clone https://github.com/DevillNotDevil/gemini-proxy-that-works.git
+cd gemini-proxy-that-works
 ```
 
 ### 1. Start the local bridge
@@ -240,6 +240,7 @@ Each model has `low`, `medium` and `high` variants that send `reasoning_effort` 
 ```bash
 opencode run --model gemini-relay/gemini-helium "Reply with exactly: relay ok"
 opencode run --model gemini-relay/gemini-helium#high "Solve the bat and ball problem step by step."
+opencode run --model 'gemini-relay/gemini-neon#high' "Read package.json and reply with only the project name."
 
 # Vision: attach a PNG/JPEG/WebP image with --file
 opencode run --model gemini-relay/gemini-helium --file ./photo.png "Describe this image in detail."
@@ -307,6 +308,15 @@ Gemini 4-class models (Helium, Auto, Neon, Carbon) get request slot `49 = 40`; C
 ```
 
 Gemini changes its internal roster regularly. Live discovery always takes precedence when the account exposes models; the compatibility aliases route to live Helium/Neon rather than retiring to old numeric models.
+
+**Request schema:** Gemini's current web client (captured December 2026) sends a 99-slot payload with a random 32-hex request id in `inner[4]`, extended capabilities in `inner[30]`/`inner[22]`, `inner[49] = 0`, and a selector header carrying language, extended capabilities, build label, timestamp/timezone and client-session UUID. This schema is required for education/Workspace accounts: sending `inner[49] = 40` makes those accounts answer error `1061`, while omitting the request id falls back to Auto. Gemini Relay uses the current web schema for every request.
+
+**Multi-account profiles:** open the Gemini tab for the account you want and use it. The relay reads that tab's tokens and account prefix (`/u/1` for a secondary account, bare `/app` for the default account), so:
+- open the school account tab → requests use the school account's quota/models (for example `gemini-neon`),
+- open the personal tab (or close Gemini tabs) → requests use the default account,
+- the popup's live-discovered model count confirms which account is active (three models on the school account vs one on the personal account in the reference setup).
+
+On the school account tested, `gemini-neon` / `gemini-neon-high` handled tool-calling agent prompts correctly, while Helium refused some long agentic prompts in Thai; prefer `gemini-neon` for coding agents on accounts where it is offered.
 
 ### Tools and multi-turn agent loops
 

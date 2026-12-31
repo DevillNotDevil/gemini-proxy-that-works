@@ -23,7 +23,7 @@ everyone.
 
 ## How to ask
 
-Write to **https://github.com/DevillNotDevil/gemini-relay/issues** and include:
+Write to **https://github.com/DevillNotDevil/gemini-proxy-that-works/issues** and include:
 
 1. Who you are and the name of your organization
 2. What you want to use the software for, in a few sentences

@@ -223,7 +223,6 @@ function buildResolution({ spec, baseSpec, canonical, requestedRaw, match, sourc
       : Number.isInteger(match.modelNumber)
         ? match.modelNumber
         : 1;
-    const legacyNumeric = baseSpec.family === 'flash' || baseSpec.family === 'pro';
     const isCarbon = baseSpec.family === 'carbon' || match.modelId === '95a4c0abcba24364';
     return {
       id: canonical,
@@ -243,7 +242,6 @@ function buildResolution({ spec, baseSpec, canonical, requestedRaw, match, sourc
         think,
         thinking: CODE_TO_EFFORT[think] || 'low',
         extendedThinking: think > 1,
-        slot49: compat ? true : legacyNumeric ? false : true,
         carbon: isCarbon,
       },
     };
@@ -270,7 +268,6 @@ function buildResolution({ spec, baseSpec, canonical, requestedRaw, match, sourc
       think,
       thinking: CODE_TO_EFFORT[think] || 'low',
       extendedThinking: think > 1,
-      slot49: legacy.slot49 === true,
       carbon: legacy.carbon === true,
     },
   };
@@ -368,7 +365,7 @@ export function resolveModel(requestedModel, discovered = [], options = {}) {
  * Build the model-selection headers used by StreamGenerate.
  * Layout: [1,null,null,null,modelId,null,null,0,[4,5,6,8],null,null,1,null,null,mode,think,clientSessionId]
  */
-export function buildModelHeaders(params, sessionId, uuid) {
+export function buildModelHeaders(params, sessionId, uuid, options = {}) {
   const capacity = params.capacity ?? 1;
   const capacityField = params.capacityField ?? 12;
   const tail = capacityField === 13 ? [null, capacity] : [capacity];
@@ -378,6 +375,22 @@ export function buildModelHeaders(params, sessionId, uuid) {
     : params.extendedThinking
       ? 2
       : 1;
+  const language = options.language || 'en';
+  const buildLabel = options.buildLabel || '';
+  const timeZone =
+    options.timeZone ||
+    (typeof Intl !== 'undefined' && Intl.DateTimeFormat
+      ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+      : 'UTC');
+  const now = Date.now();
+  const seconds = Math.floor(now / 1000);
+  const nanos = (now % 1000) * 1_000_000;
+  const capabilities = params.capabilities || [
+    4, 33, 22, 5, 6, 8, 16, 19, 20, 38, 41, 43, 52,
+  ];
+
+  // Current Gemini web client selector (2026): language, extended
+  // capabilities, capacity slot 11 = 2, build label, request timestamp/timezone.
   const selector = [
     1,
     null,
@@ -385,18 +398,34 @@ export function buildModelHeaders(params, sessionId, uuid) {
     null,
     params.modelId,
     null,
-    null,
+    language,
     0,
-    [4, 5, 6, 8],
+    capabilities,
     null,
     null,
-    ...tail,
+    2,
     null,
     null,
     mode,
     think,
     sessionId,
+    [buildLabel, null, null, null, [3]],
+    null,
+    [[5, 951900000], [seconds, nanos], timeZone],
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    timeZone,
+    [1, null, null, null, 1],
   ];
+  // Keep the legacy capacity shape available for callers that explicitly use
+  // capacityField 13; it only affects the fallback selector's extra slot.
+  if (capacityField === 13) selector.splice(11, 0, null, capacity);
+
   return {
     'x-goog-ext-525001261-jspb': JSON.stringify(selector),
     'x-goog-ext-73010989-jspb': '[0]',

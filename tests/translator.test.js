@@ -340,14 +340,12 @@ test('resolveModel falls back to legacy internal ids without discovery', () => {
   assert.equal(heliumFallback.headerParams.modelId, '56fdd199312815e2');
   assert.equal(heliumFallback.headerParams.mode, 1);
   assert.equal(heliumFallback.headerParams.think, 4);
-  assert.equal(heliumFallback.headerParams.slot49, true);
 
   const carbonFallback = resolveModel('gemini-carbon-high', []);
   assert.equal(carbonFallback.headerParams.modelId, '95a4c0abcba24364');
   assert.equal(carbonFallback.headerParams.mode, 8);
   assert.equal(carbonFallback.headerParams.think, 2);
   assert.equal(carbonFallback.headerParams.carbon, true);
-  assert.equal(carbonFallback.headerParams.slot49, true);
 });
 
 function currentModel(id, name, mode, description = '') {
@@ -395,7 +393,6 @@ test('current Helium/Neon models expose thinking levels and accept effort overri
   assert.equal(helium.headerParams.modelId, '56fdd199312815e2');
   assert.equal(helium.headerParams.mode, 1);
   assert.equal(helium.headerParams.think, 4); // default medium
-  assert.equal(helium.headerParams.slot49, true);
   assert.equal(helium.headerParams.carbon, false);
 
   const low = resolveModel('gemini-helium-low', parsed.models);
@@ -418,7 +415,6 @@ test('current Helium/Neon models expose thinking levels and accept effort overri
   assert.equal(compatFlash.source, 'discovered-compat');
   assert.equal(compatFlash.headerParams.modelId, '56fdd199312815e2');
   assert.equal(compatFlash.headerParams.think, 4);
-  assert.equal(compatFlash.headerParams.slot49, true);
   const compatPro = resolveModel('gemini-pro-extended', parsed.models);
   assert.equal(compatPro.source, 'discovered-compat');
   assert.equal(compatPro.headerParams.modelId, 'e6fa609c3fa255c0');
@@ -439,12 +435,18 @@ test('buildModelHeaders emits the current selector shape', () => {
   );
   const selector = JSON.parse(headers['x-goog-ext-525001261-jspb']);
   assert.deepEqual(selector.slice(0, 5), [1, null, null, null, 'hexid']);
+  assert.equal(selector[6], 'en');
   assert.equal(selector[7], 0);
-  assert.deepEqual(selector[8], [4, 5, 6, 8]);
-  assert.equal(selector[11], 1);
+  assert.deepEqual(selector[8], [4, 33, 22, 5, 6, 8, 16, 19, 20, 38, 41, 43, 52]);
+  assert.equal(selector[11], 2);
   assert.equal(selector[14], 3);
   assert.equal(selector[15], 1);
   assert.equal(selector[16], 'SID');
+  assert.ok(Array.isArray(selector[17]));
+  assert.equal(selector[17][4][0], 3);
+  assert.ok(Array.isArray(selector[19]));
+  assert.equal(typeof selector[27], 'string');
+  assert.deepEqual(selector[28], [1, null, null, null, 1]);
   assert.equal(headers['x-goog-ext-73010989-jspb'], '[0]');
   assert.deepEqual(JSON.parse(headers['x-goog-ext-525005358-jspb']), ['UUID', 1]);
 });

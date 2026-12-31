@@ -182,4 +182,4 @@ to use the software commercially, only if you can't or don't want to follow the
 GPL's sharing rules.
 
 **I think someone is breaking the license.**
-Please write to https://github.com/DevillNotDevil/gemini-relay/issues.
+Please write to https://github.com/DevillNotDevil/gemini-proxy-that-works/issues.

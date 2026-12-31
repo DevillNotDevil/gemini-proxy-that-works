@@ -660,6 +660,7 @@ function normalizeExtError(raw) {
         ? source.message
         : 'The Chrome extension reported an unspecified error.',
     retryable: source.retryable === true || source.retryable_auth === true,
+    detail: typeof source.detail === 'string' ? source.detail.slice(0, 500) : '',
   };
 }
 
@@ -1079,6 +1080,13 @@ export function createBridgeServer(options = {}) {
     releaseClient(job);
     const info = normalizeExtError(rawError);
     job.lastError = info;
+    if (!config.quiet) {
+      log(
+        `[chat] ${job.id} attempt failed (${info.code}/${info.status}): ${info.message}${
+          info.detail ? ` | ${info.detail.replace(/\s+/g, ' ').slice(0, 240)}` : ''
+        }`,
+      );
+    }
 
     const committedStream = job.stream && job.committed;
     if (!committedStream && shouldFailover(info) && pickClient(job.tried)) {

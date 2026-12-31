@@ -735,6 +735,7 @@ function startJob(message) {
           status: relayError.status,
           retryable: relayError.retryable === true,
           retryable_auth: relayError.retryableAuth === true,
+          detail: relayError.detail || undefined,
         },
       });
     })
@@ -781,6 +782,12 @@ async function runJob(payload, emit, signal) {
     request.thinkingLevel;
 
   let committed = false;
+  let correctionNote = '';
+  const toolJsonCorrection = [
+    '# Tool call JSON correction',
+    'A previous attempt produced a malformed tool call that could not be parsed. Try again and output ONLY valid <tool_call> blocks.',
+    'Inside JSON strings, escape every line break as \\n, every tab as \\t, and every double quote as \\". Never put raw line breaks inside JSON strings and never wrap tool calls in markdown fences.',
+  ].join('\n');
 
   const attempt = async () => {
     const resolved = resolveModel(requestedModel, state.session.discovered, {
@@ -795,9 +802,10 @@ async function runJob(payload, emit, signal) {
       function_call: request.function_call,
     });
 
-    if (built.prompt.length > MAX_PROMPT_CHARS) {
+    const promptText = correctionNote ? `${built.prompt}\n\n${correctionNote}` : built.prompt;
+    if (promptText.length > MAX_PROMPT_CHARS) {
       throw new GeminiRelayError(
-        `Conversation is too large (${built.prompt.length} characters; maximum ${MAX_PROMPT_CHARS}).`,
+        `Conversation is too large (${promptText.length} characters; maximum ${MAX_PROMPT_CHARS}).`,
         { status: 413, code: 'context_too_large', type: 'invalid_request_error' },
       );
     }
@@ -815,15 +823,69 @@ async function runJob(payload, emit, signal) {
     }
 
     const toolMode = built.toolMode;
+    const hp = resolved.headerParams;
     let filter = null;
     let rawOutputChars = 0;
     let contentEmittedChars = 0;
     let reasoningChars = 0;
+    let attemptStarted = false;
+    const pendingReasoning = [];
+
+    const startPayload = {
+      model: requestedModel,
+      resolved_model: resolved.id,
+      resolved_display: resolved.displayName,
+      resolved_source: resolved.source,
+      resolved_internal: {
+        id: hp.modelId,
+        mode: hp.mode,
+        modelNumber: hp.modelNumber,
+        think: hp.think,
+        thinking: hp.thinking,
+        capacity: hp.capacity,
+        capacityField: hp.capacityField,
+        slot49: Boolean(hp.slot49),
+        carbon: Boolean(hp.carbon),
+      },
+      discovered_count: state.session.discovered.length,
+      discovered_models: state.session.discovered.map(
+        (m) =>
+          `${m.modelId}:${m.displayName}:mode=${m.mode}:levels=${
+            m.thinkingLevels
+              ? Object.entries(m.thinkingLevels)
+                  .map(([code, label]) => `${code}:${label}`)
+                  .join('/')
+              : '-'
+          }`,
+      ),
+      discovery_error: state.session.discoveryError || '',
+    };
+
+    const ensureStarted = () => {
+      if (attemptStarted) return;
+      attemptStarted = true;
+      committed = true;
+      emit('start', startPayload);
+    };
+
+    const emitReasoningNow = (delta) => {
+      if (!delta) return;
+      ensureStarted();
+      emit('reasoning', { content: delta });
+    };
+
+    const flushPendingReasoning = () => {
+      if (pendingReasoning.length === 0) return;
+      const pending = pendingReasoning.splice(0);
+      for (const chunk of pending) emitReasoningNow(chunk);
+    };
 
     if (toolMode.enabled) {
       filter = new ToolCallStreamFilter({
         onContent: (text) => {
           if (!text) return;
+          flushPendingReasoning();
+          ensureStarted();
           contentEmittedChars += text.length;
           emit('delta', { content: text });
         },
@@ -836,6 +898,7 @@ async function runJob(payload, emit, signal) {
       if (filter) {
         filter.push(delta);
       } else {
+        ensureStarted();
         contentEmittedChars += delta.length;
         emit('delta', { content: delta });
       }
@@ -844,50 +907,25 @@ async function runJob(payload, emit, signal) {
     const onReasoning = (delta) => {
       if (!delta) return;
       reasoningChars += delta.length;
-      emit('reasoning', { content: delta });
+      if (filter) {
+        // Hold thinking until the tool call parses (or real text starts) so a
+        // malformed tool call can be retried without emitting anything first.
+        pendingReasoning.push(delta);
+      } else {
+        emitReasoningNow(delta);
+      }
     };
 
-    const hp = resolved.headerParams;
+    // `onOpen` is deliberately not passed: the bridge must not see `start`
+    // until the first visible reasoning/content/tool delta is ready.
     const result = await executeGeneration({
-      prompt: built.prompt,
+      prompt: promptText,
       fileData,
       temporary: state.settings.ephemeral !== false,
       tokens: state.session.tokens,
       resolvedModel: resolved,
       clientSessionId: state.session.clientSessionId,
       signal,
-      onOpen: () => {
-        committed = true;
-        emit('start', {
-          model: requestedModel,
-          resolved_model: resolved.id,
-          resolved_display: resolved.displayName,
-          resolved_source: resolved.source,
-          resolved_internal: {
-            id: hp.modelId,
-            mode: hp.mode,
-            modelNumber: hp.modelNumber,
-            think: hp.think,
-            thinking: hp.thinking,
-            capacity: hp.capacity,
-            capacityField: hp.capacityField,
-            slot49: Boolean(hp.slot49),
-            carbon: Boolean(hp.carbon),
-          },
-          discovered_count: state.session.discovered.length,
-          discovered_models: state.session.discovered.map(
-            (m) =>
-              `${m.modelId}:${m.displayName}:mode=${m.mode}:levels=${
-                m.thinkingLevels
-                  ? Object.entries(m.thinkingLevels)
-                      .map(([code, label]) => `${code}:${label}`)
-                      .join('/')
-                  : '-'
-              }`,
-          ),
-          discovery_error: state.session.discoveryError || '',
-        });
-      },
       onText,
       onReasoning,
     });
@@ -895,11 +933,21 @@ async function runJob(payload, emit, signal) {
     let calls = [];
     if (filter) {
       calls = filter.finish();
-      if (calls.length) emit('tool_calls', { tool_calls: calls });
+      if (calls.length) {
+        flushPendingReasoning();
+        ensureStarted();
+        emit('tool_calls', { tool_calls: calls });
+      }
     }
 
+    if (!attemptStarted) {
+      // Tool mode can end with reasoning only and no call/text.
+      flushPendingReasoning();
+    }
+    ensureStarted();
+
     const finishReason = calls.length ? 'tool_calls' : 'stop';
-    const usage = estimateUsage(built.prompt.length, rawOutputChars + reasoningChars);
+    const usage = estimateUsage(promptText.length, rawOutputChars + reasoningChars);
     emit('done', {
       finish_reason: finishReason,
       usage,
@@ -957,6 +1005,7 @@ async function runJob(payload, emit, signal) {
       // error: temporary error codes, network hiccups, empty replies and the
       // canned HTTP-200 failure texts. Nothing has been sent to the client yet.
       if (relayError.retryable && attemptNo < maxAttempts - 1) {
+        if (relayError.code === 'tool_call_parse_error') correctionNote = toolJsonCorrection;
         await new Promise((resolve) => setTimeout(resolve, 500 * (attemptNo + 1)));
         if (signal?.aborted) throw relayError;
         continue;

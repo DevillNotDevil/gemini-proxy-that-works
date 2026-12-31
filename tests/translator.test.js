@@ -82,6 +82,32 @@ test('ToolCallStreamFilter rejects invalid tool call JSON', () => {
   }, ToolCallParseError);
 });
 
+test('ToolCallStreamFilter repairs raw newlines, unescaped quotes, and trailing commas', () => {
+  const rawNewlines =
+    '<tool_call>{"name":"edit","arguments":{"path":"src/app.tsx","oldString":"const a = 1;\nconst b = 2;","newString":"line one\nline two\nline three"}}</tool_call>';
+  const calls1 = extractToolCallsFromText(rawNewlines);
+  assert.equal(calls1.length, 1);
+  assert.deepEqual(JSON.parse(calls1[0].function.arguments), {
+    path: 'src/app.tsx',
+    oldString: 'const a = 1;\nconst b = 2;',
+    newString: 'line one\nline two\nline three',
+  });
+
+  const rawQuotes =
+    '<tool_call>{"name":"write","arguments":{"path":"a.js","content":"console.log("hello");","flag":true,}}</tool_call>';
+  const calls2 = extractToolCallsFromText(rawQuotes);
+  assert.equal(calls2.length, 1);
+  const args2 = JSON.parse(calls2[0].function.arguments);
+  assert.equal(args2.content, 'console.log("hello");');
+  assert.equal(args2.flag, true);
+
+  const doubleEncoded =
+    '<tool_call>{"name":"read","arguments":"{\\"path\\":\\"src/index.js\\",\\"limit\\":20}"}</tool_call>';
+  const calls3 = extractToolCallsFromText(doubleEncoded);
+  assert.equal(calls3.length, 1);
+  assert.deepEqual(JSON.parse(calls3[0].function.arguments), { path: 'src/index.js', limit: 20 });
+});
+
 test('ToolCallStreamFilter handles unclosed tag at end of stream', () => {
   const calls = extractToolCallsFromText('Before <tool_call>{"name":"ping","arguments":{}}');
   assert.equal(calls.length, 1);

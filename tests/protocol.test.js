@@ -203,6 +203,20 @@ test('extractCandidateUpdate maps StreamGenerate error codes', () => {
   );
 });
 
+test('extractCandidateUpdate maps rate limit code 1173 to HTTP 429', () => {
+  const env = makeEnvelope({ text: '', errorCode: 1173 });
+  assert.throws(
+    () => extractCandidateUpdate([env]),
+    (error) => {
+      assert.ok(error instanceof GeminiRelayError);
+      assert.equal(error.status, 429);
+      assert.equal(error.code, 'gemini_usage_limit');
+      assert.equal(error.type, 'rate_limit_error');
+      return true;
+    },
+  );
+});
+
 test('buildGenerateRequest builds the current 99-slot JSPB payload and headers', () => {
   const tokens = {
     accessToken: 'at-token',

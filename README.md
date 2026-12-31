@@ -316,7 +316,7 @@ When `tools` are present (and `tool_choice` is not `"none"`), the extension appe
 <tool_call>{"name": "get_weather", "arguments": {"city": "Paris"}}</tool_call>
 ```
 
-While Gemini streams, a filter withholds a small rolling suffix so a partial `<tool_call>` tag is never emitted as content. Completed calls are parsed, validated as JSON objects, and returned in OpenAI format. On the next request, include the assistant's `tool_calls` message and a `role: "tool"` message with `tool_call_id`; they are rendered into the transcript as `<tool_call>…</tool_call>` and `[TOOL RESULT …]` blocks so the model can continue the loop.
+While Gemini streams, a filter withholds a small rolling suffix so a partial `<tool_call>` tag is never emitted as content. Completed calls are parsed, validated as JSON objects, and returned in OpenAI format. Because Gemini often emits multi-line file contents in tool arguments, the parser leniently repairs literal newlines/tabs inside strings, unescaped double quotes, trailing commas, markdown fences, double-encoded `arguments` strings and concatenated call objects. If a tool call still cannot be parsed, the extension holds back reasoning and start-of-stream, appends a JSON-correction instruction, and retries before anything reaches the API client. On the next request, include the assistant's `tool_calls` message and a `role: "tool"` message with `tool_call_id`; they are rendered into the transcript as `<tool_call>…</tool_call>` and `[TOOL RESULT …]` blocks so the model can continue the loop.
 
 `tool_choice` values:
 
@@ -522,7 +522,7 @@ curl -N "$BASE/chat/completions" \
 npm test
 ```
 
-The suite (54 tests) covers protocol parsing, token extraction, account-prefix handling, delta/flicker handling, thinking-block array shapes, current 99-slot request building, canned-failure suppression, tool-call stream filtering, prompt/tool formatting, live model + thinking-level discovery, Helium/Neon/Carbon resolution, and the bridge over real HTTP + WebSocket connections (streaming, non-streaming, tool calls, auth, validation, round-robin, failover, disconnect recovery, timeouts, and cancellation). The Playwright E2E test additionally exercises Helium fallback + Medium thinking, canned-failure retry, and the popup/disable flow against mocked Gemini endpoints.
+The suite (56 tests) covers protocol parsing, token extraction, account-prefix handling, delta/flicker handling, thinking-block array shapes, current 99-slot request building, canned-failure suppression, tool-call stream filtering and lenient JSON repair, prompt/tool formatting, live model + thinking-level discovery, Helium/Neon/Carbon resolution, and the bridge over real HTTP + WebSocket connections (streaming, non-streaming, tool calls, auth, validation, round-robin, failover, disconnect recovery, timeouts, and cancellation). The Playwright E2E test additionally exercises Helium fallback + Medium thinking, canned-failure retry, malformed-tool-JSON retry with correction, and the popup/disable flow against mocked Gemini endpoints.
 
 > The test suite uses Node's built-in `WebSocket` client, so run it on **Node.js 22+**. The bridge itself has no such requirement and runs on Node.js 18+.
 

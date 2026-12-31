@@ -11,30 +11,235 @@ const MAX_TOOL_CALL_BYTES = 262_144;
 const CONTENT_HOLDBACK = 24;
 
 export class ToolCallParseError extends GeminiRelayError {
-  constructor(message) {
+  constructor(message, detail = '') {
     super(message, {
       status: 502,
       code: 'tool_call_parse_error',
       type: 'server_error',
+      retryable: true,
     });
     this.name = 'ToolCallParseError';
+    this.detail = detail;
   }
 }
 
-export function normalizeToolArguments(args) {
-  let value = args;
-  if (value === undefined || value === null || value === '') value = {};
-  if (typeof value === 'string') {
+// ---------------------------------------------------------------------------
+// Lenient JSON parsing for model-generated tool arguments
+// ---------------------------------------------------------------------------
+// Gemini frequently emits multi-line file contents inside tool arguments with
+// literal newlines or unescaped quotes, which strict JSON rejects. These
+// helpers repair the common cases before giving up and retrying generation.
+
+function escapeControlCharsInStrings(text) {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (!inString) {
+      out += ch;
+      if (ch === '"') inString = true;
+      continue;
+    }
+    if (escaped) {
+      out += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\') {
+      out += ch;
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      out += ch;
+      inString = false;
+      continue;
+    }
+    if (ch === '\n') {
+      out += '\\n';
+      continue;
+    }
+    if (ch === '\r') {
+      out += '\\r';
+      continue;
+    }
+    if (ch === '\t') {
+      out += '\\t';
+      continue;
+    }
+    if (ch < ' ') {
+      out += `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function removeTrailingCommas(text) {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < text.length && /\s/.test(text[j])) j += 1;
+      if (text[j] === '}' || text[j] === ']') continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/**
+ * Escape control characters inside strings and treat a double quote as a
+ * closing quote only when the next non-whitespace token can legally follow a
+ * JSON string (`,`, `}`, `]`, `:` or end of input). Other quotes inside a
+ * string are escaped. This repairs code snippets such as
+ * `"newString": "const x = "hello";"`.
+ */
+function repairQuotesAndControls(text) {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (!inString) {
+      out += ch;
+      if (ch === '"') inString = true;
+      continue;
+    }
+    if (escaped) {
+      out += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\') {
+      out += ch;
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length && /\s/.test(text[j])) j += 1;
+      const next = text[j];
+      const legitimateClose = j >= text.length || next === ':' || next === ',' || next === '}' || next === ']';
+      if (legitimateClose) {
+        out += ch;
+        inString = false;
+      } else {
+        out += '\\"';
+      }
+      continue;
+    }
+    if (ch === '\n') {
+      out += '\\n';
+      continue;
+    }
+    if (ch === '\r') {
+      out += '\\r';
+      continue;
+    }
+    if (ch === '\t') {
+      out += '\\t';
+      continue;
+    }
+    if (ch < ' ') {
+      out += `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function stripOuterFences(text) {
+  let out = String(text || '').trim();
+  for (let i = 0; i < 4; i += 1) {
+    const next = out
+      .replace(/^```[a-zA-Z0-9_-]*\s*\n?/, '')
+      .replace(/\n?\s*```$/, '')
+      .trim();
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+/**
+ * Parse JSON with a few progressive repairs. Returns { ok, value }.
+ */
+export function parseJsonLenient(input) {
+  const base = stripOuterFences(input);
+  if (!base) return { ok: false, value: undefined };
+
+  const candidates = [];
+  const add = (value) => {
+    if (typeof value === 'string' && value.trim() && !candidates.includes(value)) {
+      candidates.push(value);
+    }
+  };
+
+  add(base);
+  // Some models add a short sentence before the JSON object inside the tag.
+  const firstBrace = base.search(/[[{]/);
+  if (firstBrace > 0) add(base.slice(firstBrace));
+  const noControls = escapeControlCharsInStrings(base);
+  add(noControls);
+  add(removeTrailingCommas(noControls));
+  const fixedQuotes = repairQuotesAndControls(base);
+  add(fixedQuotes);
+  add(removeTrailingCommas(fixedQuotes));
+  if (firstBrace > 0) {
+    const slice = base.slice(firstBrace);
+    add(removeTrailingCommas(escapeControlCharsInStrings(slice)));
+    add(removeTrailingCommas(repairQuotesAndControls(slice)));
+  }
+
+  for (const candidate of candidates) {
     try {
-      value = JSON.parse(value);
+      return { ok: true, value: JSON.parse(candidate) };
     } catch {
-      throw new ToolCallParseError('Tool call arguments were not valid JSON.');
+      // try next repair
     }
   }
-  if (Array.isArray(value) || typeof value !== 'object' || value === null) {
-    throw new ToolCallParseError('Tool call arguments must be a JSON object.');
+  return { ok: false, value: undefined };
+}
+
+function coerceArgumentsObject(value) {
+  let current = value;
+  if (current === undefined || current === null || current === '') return {};
+  for (let depth = 0; depth < 3 && typeof current === 'string'; depth += 1) {
+    if (!current.trim()) return {};
+    const parsed = parseJsonLenient(current);
+    if (!parsed.ok) break;
+    current = parsed.value;
   }
-  return JSON.stringify(value);
+  if (typeof current === 'string') {
+    throw new ToolCallParseError('Tool call arguments were not valid JSON.', current.slice(0, 300));
+  }
+  if (Array.isArray(current) || typeof current !== 'object' || current === null) {
+    throw new ToolCallParseError('Tool call arguments must be a JSON object.', String(value).slice(0, 300));
+  }
+  return current;
+}
+
+export function normalizeToolArguments(args) {
+  return JSON.stringify(coerceArgumentsObject(args));
 }
 
 function toToolCall(obj) {
@@ -53,7 +258,7 @@ function toToolCall(obj) {
   };
 }
 
-function extractBalancedJson(text) {
+function extractBalancedSlices(text) {
   const results = [];
   let start = -1;
   let depth = 0;
@@ -92,14 +297,7 @@ function extractBalancedJson(text) {
         const closer = ch;
         const balanced =
           (opener === '{' && closer === '}') || (opener === '[' && closer === ']');
-        if (balanced) {
-          const slice = text.slice(start, i + 1);
-          try {
-            results.push(JSON.parse(slice));
-          } catch {
-            // Not valid JSON; keep scanning after this block.
-          }
-        }
+        if (balanced) results.push(text.slice(start, i + 1));
         start = -1;
         depth = 0;
         inString = false;
@@ -110,33 +308,139 @@ function extractBalancedJson(text) {
   return results;
 }
 
+function looksLikeToolCall(value) {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      typeof (value.name ?? value.tool) === 'string',
+  );
+}
+
+function collectParsedCalls(value, out, depth = 0) {
+  if (depth > 3) return;
+  if (Array.isArray(value)) {
+    for (const item of value) collectParsedCalls(item, out, depth + 1);
+    return;
+  }
+  if (typeof value === 'string') {
+    const parsed = parseJsonLenient(value);
+    if (parsed.ok) collectParsedCalls(parsed.value, out, depth + 1);
+    return;
+  }
+  if (looksLikeToolCall(value)) out.push(value);
+}
+
+/**
+ * Last-resort salvage for a malformed outer object: read the name and the
+ * arguments value independently, repairing the arguments as its own JSON.
+ */
+function salvageToolCall(text) {
+  const nameMatch = /"(?:name|tool)"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(text);
+  if (!nameMatch) return null;
+  let name = nameMatch[1];
+  try {
+    name = JSON.parse(`"${name}"`);
+  } catch {
+    // keep raw
+  }
+  const argsMatch = /"(?:arguments|parameters|args)"\s*:\s*/.exec(text);
+  if (!argsMatch) return { name, arguments: {} };
+  const rest = text.slice(argsMatch.index + argsMatch[0].length).trim();
+
+  if (rest.startsWith('"')) {
+    // Arguments were emitted as a JSON string containing JSON.
+    const endQuote = rest.lastIndexOf('"');
+    let inner = rest.slice(1, endQuote < 0 ? rest.length : endQuote);
+    try {
+      inner = JSON.parse(`"${inner}"`);
+    } catch {
+      inner = inner.replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+    }
+    const parsed = parseJsonLenient(inner);
+    if (parsed.ok && parsed.value && typeof parsed.value === 'object' && !Array.isArray(parsed.value)) {
+      return { name, arguments: parsed.value };
+    }
+    return null;
+  }
+
+  const candidates = [rest, rest.replace(/}\s*$/, ''), rest.replace(/[,\s]+$/, '')];
+  for (const candidate of candidates) {
+    const parsed = parseJsonLenient(candidate);
+    if (parsed.ok && parsed.value && typeof parsed.value === 'object' && !Array.isArray(parsed.value)) {
+      return { name, arguments: parsed.value };
+    }
+  }
+  const first = rest.indexOf('{');
+  const last = rest.lastIndexOf('}');
+  if (first >= 0 && last > first) {
+    const parsed = parseJsonLenient(rest.slice(first, last + 1));
+    if (parsed.ok && parsed.value && typeof parsed.value === 'object' && !Array.isArray(parsed.value)) {
+      return { name, arguments: parsed.value };
+    }
+  }
+  return null;
+}
+
+function collectToolCallValues(source) {
+  const out = [];
+  // 1. Whole payload (object or array of objects), with progressive JSON repair.
+  const whole = parseJsonLenient(source);
+  if (whole.ok) collectParsedCalls(whole.value, out);
+  if (out.length) return out;
+
+  // 2. Balanced JSON chunks inside extra prose or concatenated objects.
+  for (const slice of extractBalancedSlices(source)) {
+    const parsed = parseJsonLenient(slice);
+    if (parsed.ok) collectParsedCalls(parsed.value, out);
+  }
+  if (out.length) return out;
+
+  // 3. Multiple concatenated calls starting with {"name": / {"tool":.
+  const starts = [];
+  const re = /\{\s*"(?:name|tool)"\s*:/g;
+  let match;
+  while ((match = re.exec(source))) starts.push(match.index);
+  for (let k = 0; k < starts.length; k += 1) {
+    const segment = source.slice(starts[k], k + 1 < starts.length ? starts[k + 1] : source.length).trim();
+    const candidates = [segment, segment.replace(/[\s,\]]+$/, ''), segment.replace(/}\s*$/, '')];
+    let found = null;
+    for (const candidate of candidates) {
+      const parsed = parseJsonLenient(candidate);
+      if (parsed.ok && looksLikeToolCall(parsed.value)) {
+        found = parsed.value;
+        break;
+      }
+    }
+    if (!found) {
+      let shortened = segment;
+      for (let attempt = 0; attempt < 8 && !found; attempt += 1) {
+        const idx = shortened.lastIndexOf('}');
+        if (idx <= 0) break;
+        shortened = shortened.slice(0, idx).trimEnd().replace(/[,\s]+$/, '');
+        const parsed = parseJsonLenient(shortened);
+        if (parsed.ok && looksLikeToolCall(parsed.value)) found = parsed.value;
+      }
+    }
+    if (found) out.push(found);
+  }
+  if (out.length) return out;
+
+  // 4. Field-level salvage: repair the arguments value on its own.
+  const salvaged = salvageToolCall(source);
+  return salvaged ? [salvaged] : [];
+}
+
 function parseRawToolCalls(raw) {
-  let source = String(raw || '').trim();
-  // Tolerate accidental markdown fences around the payload.
-  source = source
-    .replace(/^```(?:json|xml|javascript|js)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
+  const source = stripOuterFences(raw);
   if (!source) throw new ToolCallParseError('Gemini emitted an empty tool call block.');
 
-  let parsed;
-  try {
-    parsed = JSON.parse(source);
-  } catch {
-    parsed = extractBalancedJson(source);
-  }
-
-  let values;
-  if (Array.isArray(parsed)) {
-    // Could be a single call's argument array (invalid) or a list of calls.
-    values = parsed;
-  } else if (parsed && typeof parsed === 'object') {
-    values = [parsed];
-  } else {
-    values = [];
-  }
+  const values = collectToolCallValues(source);
   if (!values.length) {
-    throw new ToolCallParseError('Gemini emitted a tool call that is not valid JSON.');
+    throw new ToolCallParseError(
+      'Gemini emitted a tool call that is not valid JSON.',
+      source.slice(0, 500),
+    );
   }
   return values.map(toToolCall);
 }

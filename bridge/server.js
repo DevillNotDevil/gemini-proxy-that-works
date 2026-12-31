@@ -1286,7 +1286,12 @@ export function createBridgeServer(options = {}) {
       if (!job.finished && !res.writableEnded) cancelJob(job);
     });
 
-    log(`[chat] ${id} ${payload.model} ${stream ? 'stream' : 'json'} — dispatching`);
+    const toolCount = Array.isArray(payload.tools) ? payload.tools.length : 0;
+    log(
+      `[chat] ${id} ${payload.model} ${stream ? 'stream' : 'json'} tools=${toolCount} tool_choice=${
+        payload.tool_choice === undefined ? 'auto(default)' : JSON.stringify(payload.tool_choice)
+      } — dispatching`,
+    );
     dispatchJob(job);
   }
 

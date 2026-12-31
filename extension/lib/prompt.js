@@ -320,6 +320,14 @@ export function buildPrompt(messages, options = {}) {
     }
     sections.push('');
   }
+  if (toolMode.enabled) {
+    const toolNames = toolMode.tools.map((tool) => tool.name).join(', ');
+    sections.push('[TOOL REMINDER]');
+    sections.push(
+      `Tools are available in this session: ${toolNames}. You DO have these tools. If the latest request asks for any change, creation, edit, fix, run, inspection, search, or file/system action, you MUST respond right now with one or more <tool_call> blocks instead of prose, a code block, a patch, or claiming you lack tools. Only reply in normal text when no tool action is needed or after tool results come back.`,
+    );
+    sections.push('');
+  }
   sections.push('[ASSISTANT]');
 
   const prompt = sections.join('\n');

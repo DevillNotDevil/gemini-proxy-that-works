@@ -123,6 +123,7 @@ export class FailureGuard {
   constructor() {
     this.pending = '';
     this.passthrough = false;
+    this.failedPrefix = '';
   }
 
   push(delta) {
@@ -131,7 +132,18 @@ export class FailureGuard {
     this.pending += delta;
     const trimmed = this.pending.trimStart();
     if (!trimmed) return '';
-    if (FAILURE_SET.has(trimmed)) return '';
+    // Gemini sometimes emits a canned failure sentence and then keeps
+    // generating prose (for example "I'm having a hard time... You're right,
+    // I didn't apply them because I don't have tools..."). Treat a response
+    // that *starts* with a canned failure as a failure even if text follows,
+    // so it is retried instead of leaking the glitch to the user.
+    const leadingFailure = CANNED_FAILURE_TEXTS.find(
+      (failure) => failure.length >= 35 && trimmed.startsWith(failure),
+    );
+    if (leadingFailure) {
+      this.failedPrefix = leadingFailure;
+      return '';
+    }
     if (CANNED_FAILURE_TEXTS.some((failure) => failure.startsWith(trimmed))) return '';
     this.passthrough = true;
     const out = this.pending;
@@ -140,6 +152,11 @@ export class FailureGuard {
   }
 
   finish() {
+    if (this.failedPrefix) {
+      const failedText = this.failedPrefix;
+      this.pending = '';
+      return { text: '', failed: true, failedText };
+    }
     if (!this.passthrough) {
       const trimmed = this.pending.trim();
       if (FAILURE_SET.has(trimmed)) {

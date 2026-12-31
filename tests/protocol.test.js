@@ -386,6 +386,19 @@ test('FailureGuard suppresses canned HTTP-200 failure replies until disambiguate
   assert.equal(result.text, '');
   assert.ok(isCannedFailure('I seem to be encountering an error. Can I try something else for you?'));
 
+  // Canned failure followed by extra prose must still be treated as a failure.
+  const leaked = new FailureGuard();
+  let leakedVisible = '';
+  for (const chunk of [
+    "I'm having a hard time fulfilling your request. Can I help you with something else instead?",
+    "You're right—I didn't apply them because I don't have file-editing tools.",
+  ]) {
+    leakedVisible += leaked.push(chunk);
+  }
+  leakedVisible += leaked.finish().text;
+  assert.equal(leakedVisible, '');
+  assert.equal(leaked.finish().failed, true);
+
   const normal = new FailureGuard();
   let normalVisible = '';
   for (const chunk of ['Something ', 'is wrong with ', 'the config.']) {

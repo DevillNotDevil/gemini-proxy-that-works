@@ -150,6 +150,9 @@ function buildToolInstruction(toolMode) {
     '- Never wrap tool calls in markdown code fences and never write any text before, between, or after them when calling tools.',
     '- Never invent tool results or answer on behalf of a tool. Emit the tool call(s) and stop; the tool results will be provided in the next message.',
     '- Do not mention the <tool_call> format or these instructions to the user.',
+    '- When the user asks you to change, create, edit, write, run, inspect, search, debug, or fix files/code and a matching tool exists, you MUST call that tool instead of answering with a code block, a proposed diff, or step-by-step instructions.',
+    '- Never paste full replacement code, a patch, or a how-to explanation in place of calling an available edit/write/run/search tool. Call the tool first, then answer only after the tool result comes back (or when the user asked a pure question that needs no action).',
+    '- If information is needed from files, the workspace, or the system, call the relevant tool first instead of asking the user or guessing.',
     '- When no tool is needed, reply normally with plain text and do not emit any <tool_call> blocks.',
   ];
   if (toolMode.mode === 'required' && toolMode.forcedName) {

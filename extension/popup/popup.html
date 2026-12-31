@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gemini Relay</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <img class="brand-mark" src="../icons/icon48.png" alt="" width="36" height="36" />
+          <div class="brand-text">
+            <div class="brand-name">Gemini Relay</div>
+            <div id="versionText" class="brand-sub">Local OpenAI bridge · v1.1.0</div>
+          </div>
+        </div>
+        <div class="proxy-control">
+          <span id="proxyLabel" class="proxy-label">Enabled</span>
+          <label class="switch" title="Enable or disable the local proxy">
+            <input id="enabledToggle" type="checkbox" aria-label="Enable proxy" />
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+          </label>
+        </div>
+      </header>
+
+      <main class="content">
+        <section class="status-card" aria-label="Connection status">
+          <div class="status-row">
+            <div class="status-main">
+              <span id="bridgeDot" class="dot dot-amber"></span>
+              <div>
+                <div class="status-title">
+                  Bridge
+                  <span id="portPill" class="pill">Port 8000</span>
+                </div>
+                <div id="bridgeState" class="status-value">Connecting…</div>
+                <div id="bridgeUrlText" class="status-sub mono">ws://localhost:8000/ws/extension</div>
+              </div>
+            </div>
+            <button id="reconnectBtn" class="icon-btn" type="button" title="Reconnect to bridge" aria-label="Reconnect to bridge">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20 11a8.1 8.1 0 0 0-15.5-2M4 4v5h5" />
+                <path d="M4 13a8.1 8.1 0 0 0 15.5 2M20 20v-5h-5" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="status-row">
+            <div class="status-main">
+              <span id="sessionDot" class="dot dot-amber"></span>
+              <div>
+                <div class="status-title">Gemini session</div>
+                <div id="sessionState" class="status-value">Checking…</div>
+                <div id="sessionDetail" class="status-sub">Reading session tokens…</div>
+              </div>
+            </div>
+            <div class="session-actions">
+              <button id="openGeminiBtn" class="btn btn-ghost btn-small" type="button">Open Gemini</button>
+              <button id="refreshSessionBtn" class="icon-btn" type="button" title="Refresh Gemini session" aria-label="Refresh Gemini session">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                  <path d="M21 3v6h-6" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="metrics" aria-label="Live metrics">
+          <div class="metric">
+            <div class="metric-label">Requests</div>
+            <div id="requestCount" class="metric-value">0</div>
+            <div id="requestSub" class="metric-sub">none yet</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">In flight</div>
+            <div id="activeCount" class="metric-value">0</div>
+            <div id="activeSub" class="metric-sub">idle</div>
+          </div>
+          <div class="metric metric-wide">
+            <div class="metric-label">Active model</div>
+            <div id="activeModel" class="metric-value metric-model">—</div>
+            <div id="modelsSub" class="metric-sub">5 aliases available</div>
+          </div>
+        </section>
+
+        <section class="copy-card" aria-label="Copy endpoint credentials">
+          <div class="copy-head">
+            <div>
+              <div class="eyebrow">OpenAI-compatible endpoint</div>
+              <div id="baseUrlText" class="endpoint mono">http://localhost:8000/v1</div>
+            </div>
+            <button id="copyBtn" class="btn btn-primary" type="button">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="12" height="12" rx="2.5" />
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" transform="translate(2 2)" />
+              </svg>
+              <span id="copyLabel">Copy URL &amp; key</span>
+            </button>
+          </div>
+          <div class="key-row">
+            <span class="key-tag">API key</span>
+            <span id="apiKeyText" class="mono key-value">Waiting for bridge…</span>
+          </div>
+          <div id="copyToast" class="toast" role="status" aria-live="polite"></div>
+        </section>
+
+        <section class="settings-card" aria-label="Settings">
+          <label class="setting-row setting-check">
+            <span>
+              <span class="setting-title">Ephemeral chats</span>
+              <span class="setting-sub">Keep API calls out of your Gemini sidebar history</span>
+            </span>
+            <input id="ephemeralToggle" type="checkbox" class="checkbox" />
+          </label>
+
+          <div class="divider"></div>
+
+          <form id="bridgeForm" class="bridge-form" novalidate>
+            <label class="setting-title" for="bridgeUrlInput">Bridge address</label>
+            <div class="input-row">
+              <input id="bridgeUrlInput" class="text-input mono" type="text" spellcheck="false" autocomplete="off" placeholder="ws://localhost:8000/ws/extension" aria-label="Bridge WebSocket address" />
+              <button id="saveBridgeBtn" class="btn btn-ghost btn-small" type="submit">Apply</button>
+            </div>
+          </form>
+        </section>
+
+        <div id="errorBanner" class="error-banner" role="alert" hidden></div>
+      </main>
+    </div>
+    <script src="popup.js" defer></script>
+  </body>
+</html>

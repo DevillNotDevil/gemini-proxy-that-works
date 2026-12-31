@@ -1,0 +1,105 @@
+Copyright (C) 2026 DevillNotDevil (https://github.com/DevillNotDevil)
+
+Gemini Relay is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License version 3, as published by
+the Free Software Foundation. See the LICENSE file or
+https://www.gnu.org/licenses/gpl-3.0.html
+
+Gemini Relay is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY, without even the implied warranty of MERCHANTABILITY or
+FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+details.
+
+If you share this software or a modified version of it, please keep this
+notice, the copyright lines and the LICENSE file with it. The GPL requires you
+to keep them. See FAQ-LICENSING.md for what else you need to do.
+
+Third-party components and references
+
+  Gemini Relay has no third-party runtime dependencies. The bridge uses only
+  Node.js built-in modules, and the extension uses only browser extension APIs
+  and the platform's native fetch. No third-party source code is vendored,
+  linked or bundled as a library.
+
+  The following projects were used as protocol references while implementing
+  Gemini's web endpoints. Their licenses do not re-license this project.
+
+  magpie-community/plugins (packages/gemini-web)
+    Author:   magpie-community contributors
+    License:  MIT
+    Source:   https://github.com/magpie-community/plugins
+    Used for: current Gemini web request-slot layout, thinking-level codes,
+              slot 49, Carbon slots, and Gemini's HTTP-200 failure reply texts
+              (reproduced in extension/lib/gemini.js so they can be detected
+              and retried).
+    Notice:
+      MIT License
+
+      Copyright (c) 2026 magpie-community contributors
+
+      Permission is hereby granted, free of charge, to any person obtaining a copy
+      of this software and associated documentation files (the "Software"), to deal
+      in the Software without restriction, including without limitation the rights
+      to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+      copies of the Software, and to permit persons to whom the Software is
+      furnished to do so, subject to the following conditions:
+
+      The above copyright notice and this permission notice shall be included in all
+      copies or substantial portions of the Software.
+
+      THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+      IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+      FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+      AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+      LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+      OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+      SOFTWARE.
+
+  exelite-dev/Free-Gemini-pro-API
+    Author:   OmniBridge Contributors
+    License:  MIT
+    Source:   https://github.com/exelite-dev/Free-Gemini-pro-API
+    Used for: reference model aliases and Gemini internal model-header layout;
+              this project is an independent browser-extension + local-bridge
+              implementation, not a copy of that server.
+    Notice:
+      MIT License
+
+      Copyright (c) 2025 OmniBridge Contributors
+
+      Permission is hereby granted, free of charge, to any person obtaining a copy
+      of this software and associated documentation files (the "Software"), to deal
+      in the Software without restriction, including without limitation the rights
+      to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+      copies of the Software, and to permit persons to whom the Software is
+      furnished to do so, subject to the following conditions:
+
+      The above copyright notice and this permission notice shall be included in all
+      copies or substantial portions of the Software.
+
+      THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+      IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+      FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+      AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+      LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+      OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+      SOFTWARE.
+
+  HanaokaYuzu/Gemini-API (gemini-webapi)
+    Author:   HanaokaYuzu and contributors
+    License:  AGPL-3.0
+    Source:   https://github.com/HanaokaYuzu/Gemini-API
+    Used as:  public protocol-behavior reference for Gemini's web client
+              (StreamGenerate request/response parsing). No source code from
+              this project is included in Gemini Relay.
+
+  Google Gemini web endpoints
+    Gemini Relay talks to Google's Gemini web endpoints from your own browser
+    session. No Google code is included. Google, Gemini, Chrome and Brave are
+    trademarks of their respective owners; this project is not affiliated with
+    or endorsed by Google or Brave.
+
+Trademarks
+  Names and logos of this project and its author are not licensed for use under
+  the GPL. Gemini, Google, Chrome, Brave and other third-party names are
+  trademarks of their respective owners.

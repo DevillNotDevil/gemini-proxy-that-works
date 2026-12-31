@@ -1,0 +1,6 @@
+node_modules/
+bridge/.bridge-key
+.DS_Store
+*.log
+.env
+tests/.tmp/
